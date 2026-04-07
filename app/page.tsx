@@ -19,7 +19,7 @@ const VIBES = [
   { id: "dj",    label: "DJ SET",  icon: "🎛️", desc: "Curva de energia" },
   { id: "hype",  label: "HYPE",    icon: "🔥", desc: "Mais tocadas"     },
   { id: "chill", label: "CHILL",   icon: "🌊", desc: "Menos tocadas"    },
-  { id: "chaos", label: "CAOS",    icon: "⚡", desc: "Aleatório"        },
+  { id: "caos",  label: "CAOS",    icon: "⚡", desc: "Aleatório"        },
 ];
 
 const G = "#22c55e";
@@ -27,13 +27,13 @@ const VIBE_COLORS: Record<string,(a:number)=>string> = {
   dj:    (a) => `rgba(34,197,94,${a})`,
   hype:  (a) => `rgba(249,115,22,${a})`,
   chill: (a) => `rgba(6,182,212,${a})`,
-  chaos: (a) => `rgba(168,85,247,${a})`,
+  caos:  (a) => `rgba(168,85,247,${a})`,
 };
 const VIBE_HEX: Record<string,string> = {
   dj:    "#22c55e",
   hype:  "#f97316",
   chill: "#06b6d4",
-  chaos: "#a855f7",
+  caos:  "#a855f7",
 };
 
 export default function Home() {
@@ -66,6 +66,7 @@ export default function Home() {
   const [exporting,      setExporting]      = useState(false);
   const [genStory,       setGenStory]       = useState(false);
   const [cardPreviewUrl, setCardPreviewUrl] = useState<string|null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [shuffling,      setShuffling]      = useState(false);
   const [sidebarTab,     setSidebarTab]     = useState<"config"|"library">("config");
 
@@ -79,6 +80,8 @@ export default function Home() {
   const [isDraggingCarousel, setIsDraggingCarousel] = useState(false);
   const dragStartX     = useRef(0);
   const dragScrollLeft = useRef(0);
+  const searchTimer    = useRef<NodeJS.Timeout|null>(null);
+  const trackTimer     = useRef<NodeJS.Timeout|null>(null);
 
   const [toast, setToast] = useState({ show: false, msg: "", ok: true });
   const showToast = useCallback((msg: string, ok = true) => {
@@ -114,38 +117,46 @@ export default function Home() {
   // Search
   const handleSearch = useCallback(async (q: string) => {
     setSearchQuery(q);
-    if (q.length < 2) { setSearchResults([]); return; }
-    const token = (session as any)?.accessToken;
-    if (!token) return;
-    setSearching(true);
-    try {
-      const r = await fetch(`${SPOTIFY_API}/search?q=${encodeURIComponent(q)}&type=artist&limit=6`, { headers: { Authorization: `Bearer ${token}` } });
-      const d = await r.json();
-      setSearchResults((d.artists?.items ?? []).map((a: any) => ({ id: a.id, name: a.name, image: a.images?.[0]?.url ?? "" })));
-    } catch { setSearchResults([]); } finally { setSearching(false); }
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    if (q.length < 2) { setSearchResults([]); setSearching(false); return; }
+    
+    setSearching(true); // Feedback imediato
+    searchTimer.current = setTimeout(async () => {
+      const token = (session as any)?.accessToken;
+      if (!token) return;
+      try {
+        const r = await fetch(`${SPOTIFY_API}/search?q=${encodeURIComponent(q)}&type=artist&limit=6`, { headers: { Authorization: `Bearer ${token}` } });
+        const d = await r.json();
+        setSearchResults((d.artists?.items ?? []).map((a: any) => ({ id: a.id, name: a.name, image: a.images?.[0]?.url ?? "" })));
+      } catch { setSearchResults([]); } finally { setSearching(false); }
+    }, 550);
   }, [session]);
 
   const handleTrackSearch = useCallback(async (q: string) => {
     setTrackSearchQuery(q);
-    if (q.length < 2) { setTrackSearchResults([]); return; }
-    const token = (session as any)?.accessToken;
-    if (!token) return;
-    setTrackSearching(true);
-    try {
-      const r = await fetch(`${SPOTIFY_API}/search?q=${encodeURIComponent(q)}&type=track&limit=5`, { headers: { Authorization: `Bearer ${token}` } });
-      const d = await r.json();
-      setTrackSearchResults((d.tracks?.items ?? []).map((st: any) => ({
-        name: st.name,
-        artist: st.artists[0]?.name ?? "Unknown",
-        image: st.album?.images?.[0]?.url ?? "",
-        listeners: 0,
-        spotifyUri: st.uri,
-        previewUrl: st.preview_url ?? undefined,
-        externalUrl: st.external_urls?.spotify,
-        albumName: st.album?.name,
-        albumType: st.album?.album_type,
-      })));
-    } catch { setTrackSearchResults([]); } finally { setTrackSearching(false); }
+    if (trackTimer.current) clearTimeout(trackTimer.current);
+    if (q.length < 2) { setTrackSearchResults([]); setTrackSearching(false); return; }
+
+    setTrackSearching(true); // Feedback imediato
+    trackTimer.current = setTimeout(async () => {
+      const token = (session as any)?.accessToken;
+      if (!token) return;
+      try {
+        const r = await fetch(`${SPOTIFY_API}/search?q=${encodeURIComponent(q)}&type=track&limit=5`, { headers: { Authorization: `Bearer ${token}` } });
+        const d = await r.json();
+        setTrackSearchResults((d.tracks?.items ?? []).map((st: any) => ({
+          name: st.name,
+          artist: st.artists[0]?.name ?? "Unknown",
+          image: st.album?.images?.[0]?.url ?? "",
+          listeners: 0,
+          spotifyUri: st.uri,
+          previewUrl: st.preview_url ?? undefined,
+          externalUrl: st.external_urls?.spotify,
+          albumName: st.album?.name,
+          albumType: st.album?.album_type,
+        })));
+      } catch { setTrackSearchResults([]); } finally { setTrackSearching(false); }
+    }, 550);
   }, [session]);
 
   const toggleArtist = useCallback((a: Artist) => {
@@ -174,37 +185,52 @@ export default function Home() {
     setGenerating(true); setProgress(0); setPlaylist([]);
     try {
       let all: Track[] = [];
-      const total = selectedArtists.length * tracksPerArtist;
-      let done = 0;
+      const totalSteps = selectedArtists.length * (1 + tracksPerArtist);
+      let doneSteps = 0;
+
       for (const artist of selectedArtists) {
-        // Busca um pool maior (100) para aplicar o filtro de forma eficaz
+        // 1. Inteligência Last.fm (Pool de 100)
         const lfR = await fetch(`https://ws.audioscrobbler.com/2.0/?method=artist.gettoptracks&artist=${encodeURIComponent(artist.name)}&api_key=${LASTFM_KEY}&format=json&limit=100`);
         const lfD = await lfR.json();
         let pool = lfD.toptracks?.track ?? [];
         if (!Array.isArray(pool)) pool = [pool];
+        doneSteps++;
+        setProgress(Math.round((doneSteps / totalSteps) * 100));
 
-        let lfTracks: any[] = [];
+        // 2. Filtro Local de Vibe (dentro das 100)
+        let selectedFromPool: any[] = [];
         if (selectedVibe === "hype") {
-          lfTracks = pool.slice(0, tracksPerArtist);
+          selectedFromPool = pool.slice(0, tracksPerArtist);
         } else if (selectedVibe === "chill") {
           const start = Math.max(0, pool.length - tracksPerArtist);
-          lfTracks = pool.slice(start, start + tracksPerArtist);
+          selectedFromPool = pool.slice(start, start + tracksPerArtist);
         } else if (selectedVibe === "caos") {
-          lfTracks = [...pool].sort(() => Math.random() - 0.5).slice(0, tracksPerArtist);
-        } else if (selectedVibe === "dj") {
-          // Seleciona faixas espalhadas por toda a curva de popularidade
+          selectedFromPool = [...pool].sort(() => Math.random() - 0.5).slice(0, tracksPerArtist);
+        } else {
+          // DJ SET / Spread
           const step = Math.max(1, Math.floor(pool.length / tracksPerArtist));
-          lfTracks = Array.from({length: tracksPerArtist}, (_, i) => pool[Math.min(i * step, pool.length - 1)]).filter(Boolean);
+          selectedFromPool = Array.from({length: tracksPerArtist}, (_, i) => pool[Math.min(i * step, pool.length - 1)]).filter(Boolean);
         }
         
-        lfTracks = lfTracks.slice(0, tracksPerArtist);
-        for (const t of lfTracks) {
-          await delay(55);
+        // 3. Resolução Cirúrgica no Spotify (Apenas para as escolhidas)
+        for (const t of selectedFromPool) {
+          await delay(180); // Frequência segura
           const clean = t.name.replace(/\s*[-–(].*/, "").trim();
           const q = encodeURIComponent(`track:${clean} artist:${artist.name}`);
           let sR = await fetch(`${SPOTIFY_API}/search?q=${q}&type=track&limit=1`, { headers: { Authorization: `Bearer ${token}` } });
-          if (sR.status === 429) { await delay(2500); sR = await fetch(`${SPOTIFY_API}/search?q=${q}&type=track&limit=1`, { headers: { Authorization: `Bearer ${token}` } }); }
-          const track: Track = { name: t.name, artist: artist.name, listeners: Number(t.listeners), image: artist.image };
+          
+          if (sR.status === 429) { 
+            await delay(3500); 
+            sR = await fetch(`${SPOTIFY_API}/search?q=${q}&type=track&limit=1`, { headers: { Authorization: `Bearer ${token}` } }); 
+          }
+
+          const track: Track = { 
+            name: t.name, 
+            artist: artist.name, 
+            listeners: Number(t.listeners), 
+            image: artist.image 
+          };
+
           if (sR.ok) {
             const sd = await sR.json();
             const st = sd.tracks?.items?.[0];
@@ -218,18 +244,25 @@ export default function Home() {
             }
           }
           all.push(track);
-          done++;
-          setProgress(Math.round((done / total) * 100));
+          doneSteps++;
+          setProgress(Math.round((doneSteps / totalSteps) * 100));
         }
       }
+
+      // Ordenação final por Vibe
       if      (selectedVibe === "dj")    { all.sort((a,b)=>a.listeners-b.listeners); const c:Track[]=[]; all.forEach((t,i)=>i%2===0?c.push(t):c.unshift(t)); all=c; }
       else if (selectedVibe === "hype")  all.sort((a,b)=>b.listeners-a.listeners);
       else if (selectedVibe === "chill") all.sort((a,b)=>a.listeners-b.listeners);
       else                               all.sort(()=>Math.random()-0.5);
+
       setPlaylist(all); setPlaylistName(""); setActiveSavedId(null); setStep("playlist");
-      showToast("Mix gerado 🎧");
-    } catch (e) { console.error(e); showToast("Erro ao gerar. Tente relogar.", false); }
-    finally { setGenerating(false); setProgress(0); }
+      showToast("Mix híbrido gerado 🎧");
+    } catch (e) { 
+      console.error(e); 
+      showToast("Erro na sincronização. Tente relogar.", false); 
+    } finally { 
+      setGenerating(false); setProgress(0); 
+    }
   };
 
   // Shuffle
@@ -544,6 +577,30 @@ export default function Home() {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,600;0,700;0,800;1,800&display=swap');
         *{box-sizing:border-box}
+
+          /* ── Mobile Hardcoded Escapes ── */
+        @media (max-width: 768px) {
+          .m-sidebar { position: fixed !important; transform: translateX(-100%); transition: transform 0.3s ease; z-index: 50; left: 0; top: 0; bottom: 0; height: 100vh !important; }
+          .m-sidebar.open { transform: translateX(0) !important; box-shadow: 0 0 50px rgba(0,0,0,0.8); }
+          .m-hide { display: none !important; }
+          .m-show { display: flex !important; }
+          .m-pad { padding: 24px 16px 24px !important; }
+          .m-grid { grid-template-columns: 36px 1fr 36px !important; }
+          .m-overlay { display: block !important; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 40; backdrop-filter: blur(4px); }
+          .m-artist-grid { grid-template-columns: 1fr 1fr !important; gap: 12px !important; }
+          .m-gen-bar { position: sticky !important; bottom: 16px !important; margin-top: 24px !important; z-index: 100 !important; }
+          .m-h2 { font-size: 2.2rem !important; }
+          .m-h1 { font-size: 2.6rem !important; }
+          .m-action-grid { display: grid !important; grid-template-columns: 1fr 1fr !important; width: 100% !important; gap: 8px !important; }
+          .m-action-grid .btn { font-size: 11px !important; padding: 12px 0 !important; width: 100% !important; justify-content: center !important; }
+          .m-grid { grid-template-columns: 32px 1fr 40px !important; }
+        }
+        @media (min-width: 769px) {
+          .m-sidebar { position: relative !important; transform: none !important; }
+          .m-overlay { display: none !important; }
+          .m-show { display: none !important; }
+        }
+
         ::-webkit-scrollbar{width:3px;height:3px}
         ::-webkit-scrollbar-thumb{background:${VIBE_HEX[selectedVibe]}44;border-radius:10px}
          ::-webkit-scrollbar-track{background:transparent}
@@ -671,12 +728,22 @@ export default function Home() {
         </div>
       )}
 
+      {/* MOBILE OVERLAY */}
+      {mobileMenuOpen && (
+        <div className="m-overlay" onClick={() => setMobileMenuOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 40, backdropFilter: "blur(4px)" }} />
+      )}
+
       {/* ═══════════ SIDEBAR ═══════════ */}
-      <aside style={{ width:280, flexShrink:0, display:"flex", flexDirection:"column", zIndex:20, height:"100%", background:"rgba(4,10,4,0.85)", backdropFilter:"blur(30px)", borderRight:"1px solid rgba(34,197,94,0.07)" }}>
+      <aside className={`m-sidebar ${mobileMenuOpen ? "open" : ""} flex flex-col shrink-0`}
+        style={{ width:280, height:"100dvh", background:"rgba(4,10,4,0.85)", backdropFilter:"blur(30px)", borderRight:"1px solid rgba(34,197,94,0.07)" }}>
+
+        {/* Close Button on Mobile */}
+        <button className="m-show btn absolute" onClick={() => setMobileMenuOpen(false)}
+          style={{ top:22, right:18, width:32, height:32, background:"rgba(255,255,255,0.05)", borderRadius:"10px", color:"#fff", border:"1px solid rgba(255,255,255,0.1)", alignItems:"center", justifyContent:"center", zIndex:10 }}>✕</button>
 
         {/* Logo */}
-        <div style={{ padding:"22px 22px 18px", borderBottom:"1px solid rgba(255,255,255,0.04)" }}>
-          <div className="btn" style={{ display:"flex", alignItems:"center", gap:12, cursor:"pointer" }} onClick={() => { setStep("artists"); setActiveSavedId(null); }}>
+        <div style={{ padding:"22px 50px 18px 22px", borderBottom:"1px solid rgba(255,255,255,0.04)" }}>
+          <div className="btn" style={{ display:"flex", alignItems:"center", gap:12, cursor:"pointer" }} onClick={() => { setStep("artists"); setActiveSavedId(null); setMobileMenuOpen(false); }}>
             <img src="/favicon.png" alt="VibeMixer Logo" style={{ width:38, height:38, borderRadius:12, objectFit:"cover", boxShadow:`0 0 20px rgba(34,197,94,0.35)`, flexShrink:0 }} />
             <span style={{ fontWeight:700, fontSize:16, color:"rgba(255,255,255,0.85)", letterSpacing:"-0.02em" }}>VibeMixer</span>
           </div>
@@ -784,14 +851,20 @@ export default function Home() {
       </aside>
 
       {/* ═══════════ MAIN ═══════════ */}
-      <main style={{ flex:1, overflowY:"auto", zIndex:10, height:"100%" }}>
+      <main className="flex-1 overflow-y-auto z-10 relative h-[100dvh]">
+
+        {/* Hamburger Menu on Mobile */}
+        <button className="m-show btn" onClick={() => setMobileMenuOpen(true)}
+          style={{ position:"fixed", top: 12, right: 12, width:40, height:40, borderRadius:12, background:"rgba(24,30,24,0.95)", border:"1px solid rgba(255,255,255,0.08)", alignItems:"center", justifyContent:"center", color:"#fff", fontSize:18, backdropFilter:"blur(16px)", zIndex:300, boxShadow:"0 8px 32px rgba(0,0,0,0.4)" }}>
+          ☰
+        </button>
 
         {/* Artists step */}
         {step === "artists" && (
-          <div className="fade-up" style={{ maxWidth:860, margin:"0 auto", padding:"48px 40px 40px" }}>
+          <div className="fade-up m-pad px-4 py-8 md:px-10 md:py-12" style={{ maxWidth:860, margin:"0 auto", paddingBottom: 110 }}>
 
-            <header style={{ marginBottom:36 }}>
-              <h2 style={{ fontSize:"clamp(2rem,4.5vw,3.8rem)", fontWeight:800, fontStyle:"italic", lineHeight:0.95, letterSpacing:"-0.04em", margin:"0 0 12px", color:"#fff" }}>
+            <header style={{ marginBottom:28, paddingRight: 48 }}>
+              <h2 className="m-h2" style={{ fontSize:"clamp(2rem,4.5vw,3.8rem)", fontWeight:800, fontStyle:"italic", lineHeight:0.95, letterSpacing:"-0.04em", margin:"0 0 12px", color:"#fff" }}>
                 Monte sua <span style={{ color:carouselAccent, transition:"color 0.3s" }}>frequência.</span>
               </h2>
               <p style={{ color:"rgba(255,255,255,0.22)", fontSize:13, fontWeight:300 }}>Clique para selecionar · Arraste o carrossel</p>
@@ -808,7 +881,7 @@ export default function Home() {
                   style={{ flex:1, padding:"16px 16px", background:"transparent", border:"none", outline:"none", fontSize:14, fontWeight:400, color:"#fff", fontFamily:"inherit" }} />
               </div>
               {searchResults.length > 0 && (
-                <div className="fade-up" style={{ position:"absolute", top:"calc(100% + 8px)", left:0, right:0, zIndex:50, borderRadius:18, overflow:"hidden", boxShadow:"0 20px 60px rgba(0,0,0,0.6)", background:"rgba(6,14,6,0.98)", backdropFilter:"blur(30px)", border:"1px solid rgba(34,197,94,0.15)" }}>
+                <div className="fade-up" style={{ position:"absolute", top:"calc(100% + 8px)", left:0, right:0, zIndex:200, borderRadius:18, overflow:"hidden", boxShadow:"0 20px 60px rgba(0,0,0,0.8)", background:"rgba(6,14,6,0.98)", backdropFilter:"blur(32px)", border:"1px solid rgba(34,197,94,0.3)" }}>
                     {searchResults.map(a => (
                       <div key={a.id} className="btn"
                         style={{ display:"flex", alignItems:"center", gap:16, padding:"14px 18px", borderBottom:"1px solid rgba(255,255,255,0.03)", cursor:"pointer" }}
@@ -825,8 +898,8 @@ export default function Home() {
               </div>
 
               {/* Artists grid */}
-              <div style={{ marginBottom:28, padding:"12px", margin:"-12px 0 16px", overflow:"visible" }}>
-                <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(140px, 1fr))", gap:16, overflow:"visible" }}>
+              <div style={{ marginBottom:16, padding:"0", overflow:"visible" }}>
+                <div className="m-artist-grid" style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(140px, 1fr))", gap:16, overflow:"visible" }}>
                 {displayArtists.map((a, i) => {
                   const sel = !!selectedArtists.find(x => x.id === a.id);
                   return (
@@ -845,7 +918,7 @@ export default function Home() {
                           </div>
                         )}
                       </div>
-                      <p style={{ fontSize:11, fontWeight:600, textAlign:"center", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", width:"100%", margin:0, color: sel ? carouselAccent : "rgba(255,255,255,0.4)", transition:"color 0.2s" }}>{a.name}</p>
+                      <p className="artist-name" style={{ fontSize:11, fontWeight:600, textAlign:"center", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", width:"100%", margin:0, color: sel ? carouselAccent : "rgba(255,255,255,0.4)", transition:"color 0.2s" }}>{a.name}</p>
                     </div>
                   );
                 })}
@@ -854,8 +927,8 @@ export default function Home() {
 
 
             {/* Generate button — sticky wrapper */}
-            <div style={{ position:"sticky", bottom:32, zIndex:100, transition:"all 0.4s cubic-bezier(0.23,1,0.32,1)", opacity: selectedArtists.length > 0 ? 1 : 0.5, pointerEvents: selectedArtists.length > 0 ? "auto" : "none", display:"flex", justifyContent:"center" }}>
-              <button className="btn" onClick={generatePlaylist} disabled={generating || selectedArtists.length === 0}
+            <div className="m-gen-bar" style={{ position:"sticky", bottom:32, zIndex:100, transition:"all 0.4s cubic-bezier(0.23,1,0.32,1)", opacity: selectedArtists.length > 0 ? 1 : 0.5, pointerEvents: selectedArtists.length > 0 ? "auto" : "none", display:"flex", justifyContent:"center" }}>
+              <button className="btn m-gen-btn" onClick={generatePlaylist} disabled={generating || selectedArtists.length === 0}
                 style={{ position:"relative", width:"100%", padding:"20px 0", borderRadius:22, fontWeight:700, fontSize:15, display:"flex", alignItems:"center", justifyContent:"center", gap:14, background:`${carouselAccent}1a`, border:`1px solid ${carouselAccent}${generating ? "33" : "66"}`, color:carouselAccent, boxShadow: `0 16px 48px rgba(0,0,0,0.6), ${generating ? "none" : `0 8px 40px ${carouselAccent}1f`}`, cursor:(generating || selectedArtists.length === 0) ? "not-allowed" : "pointer", overflow:"hidden", backdropFilter:"blur(16px)", WebkitBackdropFilter:"blur(16px)", fontFamily:"inherit", transition:"all 0.3s cubic-bezier(0.23,1,0.32,1)" }}>
                 {generating && <div className="shimmer" style={{ position:"absolute", inset:0 }} />}
                 {generating && <div style={{ position:"absolute", inset:0, right:`${100-progress}%`, background:`${carouselAccent}0f`, transition:"right 0.3s" }} />}
@@ -873,33 +946,30 @@ export default function Home() {
 
         {/* Playlist step */}
         {step === "playlist" && (
-          <div className="fade-up" style={{ maxWidth:860, margin:"0 auto", padding:"36px 40px 48px" }}>
+          <div className="fade-up m-pad px-4 py-8 md:px-10 md:py-12" style={{ maxWidth:860, margin:"0 auto" }}>
 
             {/* Action bar */}
-            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:32, flexWrap:"wrap", gap:10 }}>
+            <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:32, flexWrap:"wrap", gap:16 }}>
               <button className="btn" onClick={() => setStep("artists")}
-                style={{ display:"flex", alignItems:"center", gap:8, padding:"10px 18px", borderRadius:14, fontSize:13, fontWeight:700, color:"#fff", background:"rgba(255,255,255,0.12)", border:"1px solid rgba(255,255,255,0.2)", cursor:"pointer", fontFamily:"inherit" }}
-                onMouseEnter={e => (e.currentTarget.style.background="rgba(255,255,255,0.18)")}
-                onMouseLeave={e => (e.currentTarget.style.background="rgba(255,255,255,0.12)")}>
+                style={{ display:"flex", alignItems:"center", gap:8, padding:"12px 20px", borderRadius:14, fontSize:13, fontWeight:700, color:"#fff", background:"rgba(255,255,255,0.1)", border:"1px solid rgba(255,255,255,0.15)", cursor:"pointer", fontFamily:"inherit" }}>
                 ← Voltar
               </button>
-              <div style={{ display:"flex", gap:8, flexWrap:"wrap", justifyContent:"flex-end" }}>
-                {[
-                  { label: shuffling ? "⟳" : "🔀 Embaralhar", action: shufflePlaylist, disabled: shuffling },
-                  { label: genStory ? "⟳ Gerando..." : "📸 Vibe Card", action: generateStory, disabled: genStory },
-                  { label: "💾 Salvar", action: savePlaylist, disabled: false },
-                ].map(({ label, action, disabled }) => (
-                  <button key={label} className={`btn glass ${shuffling && label.includes("Embar") ? "shuffling" : ""}`}
-                    onClick={action} disabled={disabled}
-                    style={{ padding:"10px 16px", borderRadius:14, fontSize:12, fontWeight:600, color:"rgba(255,255,255,0.5)", background:"rgba(255,255,255,0.03)", border:"1px solid rgba(255,255,255,0.07)", cursor:"pointer", fontFamily:"inherit", opacity: disabled ? 0.5 : 1 }}
-                    onMouseEnter={e => !disabled && (e.currentTarget.style.color="#fff")}
-                    onMouseLeave={e => (e.currentTarget.style.color="rgba(255,255,255,0.5)")}>
-                    {label}
-                  </button>
-                ))}
-                <button className="btn" onClick={exportToSpotify} disabled={exporting || !playlist.length}
-                  style={{ padding:"10px 18px", borderRadius:14, fontSize:12, fontWeight:700, background:"rgba(34,197,94,0.12)", border:"1px solid rgba(34,197,94,0.35)", color:G, cursor:"pointer", fontFamily:"inherit", boxShadow:"0 4px 20px rgba(34,197,94,0.1)", opacity: (exporting||!playlist.length) ? 0.4 : 1 }}>
-                  {exporting ? <span className="spin">⟳</span> : "⚡"} Exportar
+              <div className="m-action-grid" style={{ display:"flex", gap:8, flexWrap:"wrap", justifyContent:"flex-end" }}>
+                <button className="btn" onClick={shufflePlaylist} disabled={shuffling}
+                  style={{ display:"flex", alignItems:"center", gap:8, padding:"10px 18px", borderRadius:14, fontSize:12, fontWeight:700, color:"rgba(255,255,255,0.7)", background:"rgba(255,255,255,0.04)", border:"1px solid rgba(255,255,255,0.08)", cursor:"pointer", fontFamily:"inherit", opacity: shuffling ? 0.5 : 1 }}>
+                   <span>{shuffling ? "⟳" : "🔀"}</span> Embaralhar
+                </button>
+                <button className="btn" onClick={generateStory} disabled={genStory}
+                  style={{ display:"flex", alignItems:"center", gap:8, padding:"10px 18px", borderRadius:14, fontSize:12, fontWeight:700, color:"rgba(255,255,255,0.7)", background:"rgba(255,255,255,0.04)", border:"1px solid rgba(255,255,255,0.08)", cursor:"pointer", fontFamily:"inherit", opacity: genStory ? 0.5 : 1 }}>
+                   <span>{genStory ? "⟳" : "📸"}</span> Vibe Card
+                </button>
+                <button className="btn" onClick={savePlaylist}
+                  style={{ display:"flex", alignItems:"center", gap:8, padding:"10px 18px", borderRadius:14, fontSize:12, fontWeight:700, color:"rgba(255,255,255,0.7)", background:"rgba(255,255,255,0.04)", border:"1px solid rgba(255,255,255,0.08)", cursor:"pointer", fontFamily:"inherit" }}>
+                   <span>💾</span> Salvar
+                </button>
+                <button className="btn glass-g" onClick={exportToSpotify} disabled={exporting || !playlist.length}
+                  style={{ display:"flex", alignItems:"center", gap:8, padding:"10px 22px", borderRadius:14, fontSize:12, fontWeight:700, color:G, border:`1px solid ${G}33`, cursor:"pointer", fontFamily:"inherit", opacity: (exporting||!playlist.length) ? 0.4 : 1 }}>
+                   <span>{exporting ? "⟳" : "⚡"}</span> Exportar
                 </button>
               </div>
             </div>
@@ -917,7 +987,7 @@ export default function Home() {
                   onKeyDown={e => e.key==="Enter" && setEditingTitle(false)}
                   style={{ fontSize:"clamp(1.8rem,4vw,3.2rem)", fontWeight:800, fontStyle:"italic", letterSpacing:"-0.04em", background:"transparent", border:"none", borderBottom:`2px solid ${G}`, outline:"none", width:"100%", color:"#fff", fontFamily:"inherit" }} />
               ) : (
-                <h1 onClick={() => setEditingTitle(true)}
+                <h1 className="m-h1" onClick={() => setEditingTitle(true)}
                   style={{ fontSize:"clamp(1.8rem,4vw,3.2rem)", fontWeight:800, fontStyle:"italic", letterSpacing:"-0.04em", lineHeight:1, cursor:"pointer", margin:0, transition:"opacity 0.2s" }}
                   onMouseEnter={e => (e.currentTarget.style.opacity="0.6")}
                   onMouseLeave={e => (e.currentTarget.style.opacity="1")}>
@@ -974,17 +1044,17 @@ export default function Home() {
             )}
 
             {/* Track Search */}
-            <div style={{ position:"relative", marginBottom:28, zIndex:20 }}>
+            <div style={{ position:"relative", marginBottom:28, zIndex:150 }}>
               <div className="glass" style={{ borderRadius:16, borderColor: trackSearchQuery ? "rgba(34,197,94,0.3)" : undefined, display:"flex", alignItems:"center", padding:"4px 0" }}>
                 <span style={{ paddingLeft:16, color:"rgba(255,255,255,0.2)", fontSize:16, flexShrink:0 }}>
                   {trackSearching ? <span className="spin">⟳</span> : "+"}
                 </span>
-                <input type="text" placeholder="Pesquisar música para adicionar à playlist..."
+                <input type="text" placeholder="Pesquisar música para adicionar..."
                   value={trackSearchQuery} onChange={e => handleTrackSearch(e.target.value)}
-                  style={{ flex:1, padding:"12px 16px", background:"transparent", border:"none", outline:"none", fontSize:13, fontWeight:500, color:"#fff", fontFamily:"inherit" }} />
+                  style={{ flex:1, padding:"12px 14px", background:"transparent", border:"none", outline:"none", fontSize:13, fontWeight:500, color:"#fff", fontFamily:"inherit" }} />
               </div>
               {trackSearchResults.length > 0 && (
-                <div className="fade-up" style={{ position:"absolute", top:"calc(100% + 8px)", left:0, right:0, borderRadius:16, overflow:"hidden", boxShadow:"0 20px 60px rgba(0,0,0,0.6)", background:"rgba(6,14,6,0.98)", backdropFilter:"blur(30px)", border:"1px solid rgba(34,197,94,0.15)" }}>
+                <div className="fade-up" style={{ position:"absolute", top:"calc(100% + 8px)", left:0, right:0, zIndex:300, borderRadius:16, overflow:"hidden", boxShadow:"0 20px 60px rgba(0,0,0,0.8)", background:"rgba(6,14,6,0.98)", backdropFilter:"blur(32px)", border:"1px solid rgba(34,197,94,0.3)" }}>
                   {trackSearchResults.map((t, i) => (
                     <div key={i} className="btn"
                       style={{ display:"flex", alignItems:"center", gap:14, padding:"10px 14px", borderBottom:"1px solid rgba(255,255,255,0.03)", cursor:"pointer" }}
@@ -1009,15 +1079,15 @@ export default function Home() {
 
             {/* Track table */}
             <div className="glass" style={{ borderRadius:20, overflow:"hidden" }}>
-              <div style={{ display:"grid", gridTemplateColumns:"36px 1fr 150px 64px 36px", gap:0, padding:"12px 18px", borderBottom:"1px solid rgba(255,255,255,0.04)", fontSize:9, fontWeight:700, color:"rgba(255,255,255,0.15)", textTransform:"uppercase", letterSpacing:"0.35em" }}>
-                <span>#</span><span>Faixa</span><span>Artista</span><span style={{ textAlign:"right" }}>Plays</span><span />
+              <div className="m-grid grid grid-cols-[36px_1fr_36px] md:grid-cols-[36px_1fr_150px_64px_36px] items-center gap-0 px-4 py-3 border-b" style={{ borderBottomColor: "rgba(255,255,255,0.04)", fontSize:9, fontWeight:700, color:"rgba(255,255,255,0.15)", textTransform:"uppercase", letterSpacing:"0.35em" }}>
+                <span>#</span><span>Faixa</span><span className="m-hide">Artista</span><span className="m-hide" style={{ textAlign:"right" }}>Plays</span><span />
               </div>
               <div style={{ opacity: shuffling ? 0 : 1, transition:"opacity 0.3s" }}>
                 {playlist.map((t, i) => {
                   const pid = `${i}-${t.name}`;
                   const isP = playingId === pid;
                   return (
-                    <div key={pid} className="track-row row-in"
+                    <div key={pid} className="track-row row-in m-grid grid grid-cols-[36px_1fr_36px] md:grid-cols-[36px_1fr_150px_64px_36px] items-center px-4 py-2"
                       draggable
                       onDragStart={() => setDraggedIdx(i)}
                       onDragEnter={() => setDragOverIdx(i)}
@@ -1031,7 +1101,7 @@ export default function Home() {
                         }
                         setDraggedIdx(null); setDragOverIdx(null);
                       }}
-                      style={{ display:"grid", gridTemplateColumns:"36px 1fr 150px 64px 36px", alignItems:"center", padding:"10px 18px", gap:0, animationDelay:`${Math.min(i*0.022,0.5)}s`, cursor:"grab", opacity: draggedIdx === i ? 0.3 : 1, background: dragOverIdx === i ? "rgba(255,255,255,0.08)" : undefined, borderTop: (dragOverIdx === i && i < (draggedIdx ?? 999)) ? `2px solid ${G}` : "none", borderBottom: (dragOverIdx === i && i > (draggedIdx ?? -1)) ? `2px solid ${G}` : "1px solid rgba(255,255,255,0.02)" }}>
+                      style={{ gap:0, animationDelay:`${Math.min(i*0.022,0.5)}s`, cursor:"grab", opacity: draggedIdx === i ? 0.3 : 1, background: dragOverIdx === i ? "rgba(255,255,255,0.08)" : undefined, borderTop: (dragOverIdx === i && i < (draggedIdx ?? 999)) ? `2px solid ${G}` : "none", borderBottom: (dragOverIdx === i && i > (draggedIdx ?? -1)) ? `2px solid ${G}` : "1px solid rgba(255,255,255,0.02)" }}>
                       <span className="drag-handle" style={{ fontSize:16, color:"rgba(255,255,255,0.3)", display:"flex", alignItems:"center", justifyContent:"flex-start" }}>
                         <span className="idx-num" style={{ fontSize:11, fontFamily:"monospace", color:"rgba(255,255,255,0.15)" }}>{i+1}</span>
                         <span className="drag-icon" style={{ display:"none" }}>⣿</span>
@@ -1054,8 +1124,8 @@ export default function Home() {
                           {t.albumName && <p style={{ fontSize:10, color:"rgba(255,255,255,0.18)", margin:"2px 0 0", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{t.albumName}</p>}
                         </div>
                       </div>
-                      <span style={{ fontSize:12, color:"rgba(255,255,255,0.28)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", paddingRight:8 }}>{t.artist}</span>
-                      <span style={{ fontSize:10, fontFamily:"monospace", color:"rgba(255,255,255,0.18)", textAlign:"right" }}>
+                      <span className="m-hide hidden md:block" style={{ fontSize:12, color:"rgba(255,255,255,0.28)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", paddingRight:8 }}>{t.artist}</span>
+                      <span className="m-hide hidden md:block" style={{ fontSize:10, fontFamily:"monospace", color:"rgba(255,255,255,0.18)", textAlign:"right" }}>
                         {t.listeners >= 1_000_000 ? `${(t.listeners/1_000_000).toFixed(1)}M` : `${Math.round(t.listeners/1000)}K`}
                       </span>
                       <button className="del-btn btn"
